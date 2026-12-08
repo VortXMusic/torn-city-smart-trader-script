@@ -1,0 +1,19 @@
+{
+    "name": "torn-city-smart-trader",
+    "version": "0.0.0",
+    "private": true,
+    "description": "Development tooling for the Torn City Smart Trader userscript",
+    "scripts": {
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "test": "node --test test/script.test.js",
+        "test:follow-up": "node --test test/follow-up.test.js"
+    },
+    "devDependencies": {
+        "@eslint/js": "^9.0.0",
+        "eslint": "^9.0.0",
+        "globals": "^15.0.0",
+        "prettier": "^3.0.0"
+    }
+}
