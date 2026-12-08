@@ -37,7 +37,5 @@ The Torn development skill is named `SKILL,md` in this checkout. Read that exact
 ## Marketplace request workflow
 
 * Never fetch or parse Torn profile HTML. Live travel status must use the Torn API and fail closed when status is unavailable.
-* A Weav3r lookup is a separate, explicit user action for one inventory item and sends one item ID. A TornExchange lookup is a separate explicit action and sends one bulk request.
-* The Find Best Buyers action must use only already-loaded marketplace data. It must not initiate marketplace requests.
 * Validate API response status and shape, distinguish provider failures from valid empty results, and never log request URLs or API keys.
 * Third-party integrations require accurate disclosure and manual review under current Torn rules. Do not claim Torn approval or compliance based only on the request flow.
