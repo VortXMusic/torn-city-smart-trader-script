@@ -482,6 +482,9 @@ test('row item name prefers the specific name element over the outer wrapper', (
     const wrappedRow = createRow({ '.name-wrap': 'Xanax x5 $830,000', '.name': '  Xanax\n  Pack  ' });
     assert.equal(api.getRowItemName(wrappedRow, 206), 'Xanax Pack');
 
+    const duplicatedQuantityRow = createRow({ '.name': 'x16 Opium x16' });
+    assert.equal(api.getRowItemName(duplicatedQuantityRow, 533, 16), 'Opium');
+
     const emptyNameRow = createRow({ '.name': '   ', '.desc': 'Feathery Hotel Coupon' });
     assert.equal(api.getRowItemName(emptyNameRow, 367), 'Feathery Hotel Coupon');
 
@@ -929,14 +932,14 @@ test('a loaded Weav3r offer produces a trade recommendation without another mark
     const card = cardsDeck.children.find((child) => child.className === 'tc-st-trade-card');
     assert.equal(
         card.children[0].children[1].children.find((child) => child.href).href,
-        'https://www.torn.com/trade.php#step=start&userID=123'
+        'https://www.torn.com/trade.php#step=start&userID=123&description=Test%20item%20X%203%20%40%20%24100%20%7C%20%24300'
     );
     assert.equal(card.children[2].textContent, 'Trade Subtotal: ');
     assert.equal(card.children[2].children[0].textContent, '$300');
     const tradeCards = cardsDeck.children.filter((child) => child.className === 'tc-st-trade-card');
     assert.ok(tradeCards.length > 1);
     tradeCards.forEach((tradeCard) => {
-        assert.equal(tradeCard.children[1].children[0].children[1].textContent, '$300');
+        assert.equal(tradeCard.children[1].children[0].children[1].textContent, ' | $300');
     });
 });
 

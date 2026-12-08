@@ -18,7 +18,7 @@ Torn City Smart Trader adds item selection and buyer-analysis controls to the To
 - Preserve provider observations rather than merging traders by display name or discarding a higher quote from another source.
 - Show data age, possible result truncation, unavailable reputation/activity, stale estimates, and provider failures.
 - Copy item names and quantities or open Torn's native trade page for a recommended trader.
-- Prefill the trade description on Torn's start-trade page when you click **Start Trade**, for example `16x Ceibo Flower: $30,688 each | $491,008`. The description is only typed into the field; you still review and submit the trade yourself.
+- Prefill the trade description on Torn's start-trade page when you click **Start Trade**, for example `Ceibo Flower X 16 @ $30,688 | $491,008`. The description is only typed into the field; you still review and submit the trade yourself.
 - Save non-secret settings using userscript-manager storage, with a Torn PDA-compatible localStorage fallback. API keys use manager storage or remain in memory only.
 
 Find Best Buyers requests each selected item missing fresh Weav3r data, then optionally loads TornExchange listings when enabled and a key is present. Requests are sequential, with at most 10 Weav3r requests per rolling minute in this page session. The status shows requested item IDs and progress. Click the same button again to stop; an in-flight request can finish before the search stops. The userscript targets `https://www.torn.com/item.php*` and, for the description prefill only, `https://www.torn.com/trade.php*`. It is in [src/torn-city-smart-trader.user.js](src/torn-city-smart-trader.user.js).
@@ -27,7 +27,7 @@ Recommendations are **best among loaded eligible offers**, not a guarantee of th
 
 Item results and TornExchange listings expire locally after five minutes. Weav3r data is also treated as expired when its supplied generation timestamp is at least five minutes old. Expired data and data retained after a failed refresh are excluded from fresh recommendations. Search reuses fresh results, reports failures and empty results separately, and retains successful results when another item fails. Weav3r throttling stops the remaining item queue without automatic retries.
 
-Clicking **Start Trade** stores the trade description locally for that trader. The trade page uses it once and then deletes it, and an unused description expires after 10 minutes. If the description field is not found within 30 seconds, nothing is filled. Use **Copy Note** on a trade card to copy the same description to the clipboard and paste it yourself.
+Clicking **Start Trade** opens Torn's start-trade page with the same note in an encoded `description` URL parameter. Use **Copy Note** on a trade card to copy that note to the clipboard and paste it yourself.
 
 ## Install
 

@@ -29,6 +29,7 @@ const testHook = `    globalThis.__smartTraderTestApi = {
         isFreshMarketplaceResult,
         getRowItemName,
         injectRowControls,
+        createTradeCard,
         runBuyerAnalysis,
         buildTradeNote,
         takePendingTradeNote,
@@ -345,10 +346,7 @@ test('Weav3r recommendations consolidate eligible items using the configured bon
 
 test('trade note matches the Torn trade description format', () => {
     const { api } = createHarness();
-    assert.equal(
-        api.buildTradeNote([{ quantity: 16, name: 'Ceibo Flower', unitPrice: 30688 }]),
-        '16x Ceibo Flower: $30,688 each | $491,008'
-    );
+    assert.equal(api.buildTradeNote([{ quantity: 16, name: 'Ceibo Flower', unitPrice: 30688 }]), 'Ceibo Flower X 16 @ $30,688 | $491,008');
     assert.equal(
         api.buildTradeNote([
             { quantity: 2, name: 'Xanax', unitPrice: 830000 },
@@ -356,8 +354,23 @@ test('trade note matches the Torn trade description format', () => {
             { quantity: 3, name: 'Bad Price', unitPrice: NaN },
             { quantity: 1, name: 'Feathery Hotel Coupon', unitPrice: 12500000 }
         ]),
-        '2x Xanax: $830,000 each | $1,660,000; 1x Feathery Hotel Coupon: $12,500,000 each | $12,500,000'
+        'Xanax X 2 @ $830,000 | $1,660,000; Feathery Hotel Coupon X 1 @ $12,500,000 | $12,500,000'
     );
+
+    assert.equal(api.buildTradeNote([{ quantity: 16, name: 'Opium', unitPrice: 23256 }]), 'Opium X 16 @ $23,256 | $372,096');
+
+    const card = api.createTradeCard({
+        trader: { player_id: 1, player_name: 'Trader 1' },
+        items: [{ item: { name: 'Opium', sellQty: 16 }, unitPrice: 23256 }],
+        total: 372096
+    });
+    const tradeLink = card.children[0].children[1].children.find((child) => child.href);
+    assert.equal(
+        tradeLink.href,
+        'https://www.torn.com/trade.php#step=start&userID=1&description=Opium%20X%2016%20%40%20%2423%2C256%20%7C%20%24372%2C096'
+    );
+    const itemRow = card.children[1].children[0];
+    assert.equal(itemRow.children.map((child) => child.textContent).join(''), 'Opium X 16 @ $23,256 | $372,096');
 });
 
 test('full baskets lead by real payout while per-item and consolidation results stay distinct and deterministic', async () => {

@@ -1336,7 +1336,17 @@
         if (status) status.textContent = '';
     }
 
-    function getRowItemName(row, itemId) {
+    function stripRowQuantityMarkers(name, quantity) {
+        const amount = Number(quantity);
+        if (!Number.isInteger(amount) || amount <= 0) return name;
+        const marker = `(?:x\\s*${amount}|${amount}\\s*x)`;
+        return name
+            .replace(new RegExp(`^${marker}\\s+`, 'i'), '')
+            .replace(new RegExp(`\\s+${marker}$`, 'i'), '')
+            .trim();
+    }
+
+    function getRowItemName(row, itemId, quantity) {
         if (!row) return itemId ? `Item #${itemId}` : '';
         const selectors = ['.title', '.item-name', '.name', '.name-wrap', '.desc'];
         for (const selector of selectors) {
@@ -1345,7 +1355,8 @@
                 const text = normalizeString(specific.textContent ?? specific.innerText)
                     .replace(/\s+/g, ' ')
                     .trim();
-                if (text) return text;
+                const name = stripRowQuantityMarkers(text, quantity);
+                if (name) return name;
             }
         }
         return itemId ? `Item #${itemId}` : '';
@@ -1359,7 +1370,6 @@
             const rawId = row.getAttribute?.('data-item');
             const id = Number(rawId);
             if (!Number.isInteger(id) || id <= 0) return;
-            const name = getRowItemName(row, id);
             let quantity = 1;
             const quantityElement = row.querySelector?.('.qty, .quantity, .amount, .count');
             if (quantityElement?.textContent) {
@@ -1369,6 +1379,7 @@
                 const match = (row.textContent || '').replace(/,/g, '').match(/x\s*(\d+)/i);
                 if (match) quantity = Math.max(1, Number(match[1]));
             }
+            const name = getRowItemName(row, id, quantity);
 
             const control = document.createElement('span');
             control.className = 'tc-item-row-ctrl';
@@ -1468,7 +1479,8 @@
         actions.appendChild(copyButton);
         if (traderId) {
             const tradeLink = makeTextElement('a', 'Start Trade');
-            tradeLink.href = `https://www.torn.com/trade.php#step=start&userID=${traderId}`;
+            const note = buildTradeNoteForTrade(trade);
+            tradeLink.href = `https://www.torn.com/trade.php#step=start&userID=${traderId}&description=${encodeURIComponent(note)}`;
             tradeLink.className = 'tc-st-btn tc-st-btn-action';
             actions.appendChild(tradeLink);
         }
@@ -1479,10 +1491,9 @@
         const itemsContainer = makeTextElement('div');
         trade.items.forEach((entry) => {
             const row = makeTextElement('div', undefined, 'tc-st-card-item');
-            row.appendChild(
-                makeTextElement('span', `${formatNum(entry.item.sellQty)}x ${entry.item.name} @ ${formatMoney(entry.unitPrice)}`)
-            );
-            row.appendChild(makeTextElement('span', formatMoney(entry.unitPrice * entry.item.sellQty), 'tc-st-card-price'));
+            const { label, total } = formatTradeItem(entry.item.name, entry.item.sellQty, entry.unitPrice);
+            row.appendChild(makeTextElement('span', label));
+            row.appendChild(makeTextElement('span', ` | ${total}`, 'tc-st-card-price'));
             itemsContainer.appendChild(row);
         });
         card.appendChild(itemsContainer);
@@ -1677,15 +1688,33 @@
         }
     }
 
+    function formatTradeItem(name, quantity, unitPrice) {
+        return {
+            label: `${name} X ${formatNum(quantity)} @ ${formatMoney(unitPrice)}`,
+            total: formatMoney(quantity * unitPrice)
+        };
+    }
+
     function buildTradeNote(entries) {
         const noteParts = entries
             .filter((entry) => Number(entry.quantity) > 0 && Number.isFinite(Number(entry.unitPrice)) && Number(entry.unitPrice) > 0)
             .map((entry) => {
                 const quantity = Number(entry.quantity);
                 const unitPrice = Number(entry.unitPrice);
-                return `${formatNum(quantity)}x ${entry.name}: ${formatMoney(unitPrice)} each | ${formatMoney(quantity * unitPrice)}`;
+                const { label, total } = formatTradeItem(entry.name, quantity, unitPrice);
+                return `${label} | ${total}`;
             });
         return noteParts.join('; ');
+    }
+
+    function buildTradeNoteForTrade(trade) {
+        return buildTradeNote(
+            (trade?.items || []).map((entry) => ({
+                quantity: entry.item.sellQty,
+                name: entry.item.name,
+                unitPrice: entry.unitPrice
+            }))
+        );
     }
 
     function takePendingTradeNote(traderId, now = Date.now()) {
@@ -1747,16 +1776,7 @@
         button.type = 'button';
         button.textContent = 'Copy Note';
         button.addEventListener('click', () => {
-            const note =
-                typeof trade === 'string'
-                    ? trade
-                    : buildTradeNote(
-                          (trade?.items || []).map((entry) => ({
-                              quantity: entry.item.sellQty,
-                              name: entry.item.name,
-                              unitPrice: entry.unitPrice
-                          }))
-                      );
+            const note = typeof trade === 'string' ? trade : buildTradeNoteForTrade(trade);
             if (navigator.clipboard?.writeText) navigator.clipboard.writeText(note);
             button.textContent = 'Copied';
         });
