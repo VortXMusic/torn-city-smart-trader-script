@@ -34,6 +34,7 @@ const testHook = `    globalThis.__smartTraderTestApi = {
         buildTradeNote,
         takePendingTradeNote,
         getTradeStartTarget,
+        getTradeDescriptionFromLocation,
         findTradeDescriptionInput,
         fillTradeDescription,
         createCopyNoteButton,
@@ -65,12 +66,34 @@ class FakeTextControl {
     }
 }
 
-function createHarness(storageEntries = {}, elements = {}, reviewApproved = false) {
+function createHarness(storageEntries = {}, elements = {}, reviewApproved = false, options = {}) {
     const storage = new Map(Object.entries(storageEntries));
     const clipboardWrites = [];
+    const mutationObservers = [];
+    class FakeMutationObserver {
+        constructor(callback) {
+            this.callback = callback;
+            this.disconnected = false;
+            mutationObservers.push(this);
+        }
+
+        observe(target, settings) {
+            this.target = target;
+            this.settings = settings;
+        }
+
+        disconnect() {
+            this.disconnected = true;
+        }
+    }
     const document = {
-        readyState: 'loading',
+        readyState: options.readyState ?? 'loading',
+        body: options.body ?? null,
+        documentElement: options.documentElement ?? null,
         addEventListener() {},
+        querySelector(selector) {
+            return options.querySelector?.(selector) ?? null;
+        },
         createElement(tagName) {
             return {
                 tagName: tagName.toUpperCase(),
@@ -108,6 +131,7 @@ function createHarness(storageEntries = {}, elements = {}, reviewApproved = fals
     const window = {};
     window.top = window;
     window.self = window;
+    window.location = options.location ?? {};
     const timers = new Map();
     let nextTimerId = 0;
 
@@ -135,6 +159,7 @@ function createHarness(storageEntries = {}, elements = {}, reviewApproved = fals
         KeyboardEvent: FakeEvent,
         HTMLInputElement: FakeTextControl,
         HTMLTextAreaElement: FakeTextControl,
+        MutationObserver: FakeMutationObserver,
         navigator: { clipboard: { writeText: async (text) => clipboardWrites.push(text) } },
         clipboardWrites,
         timers,
@@ -154,7 +179,7 @@ function createHarness(storageEntries = {}, elements = {}, reviewApproved = fals
     const instrumentedSource = reviewedSource.replace(hookMarker, `${testHook}${hookMarker}`);
     vm.runInNewContext(instrumentedSource, context, { filename: sourcePath });
 
-    return { api: context.__smartTraderTestApi, context };
+    return { api: context.__smartTraderTestApi, context, mutationObservers };
 }
 
 function makeElement() {
@@ -428,6 +453,63 @@ test('trade start target reads the trader only from the start step', () => {
     assert.equal(api.getTradeStartTarget({ hash: '', search: '?step=start&userID=12' }), 12);
     assert.equal(api.getTradeStartTarget({ hash: '#step=view&ID=99', search: '' }), null);
     assert.equal(api.getTradeStartTarget({ hash: '#step=start&userID=abc', search: '' }), null);
+});
+
+test('trade description reads the encoded value from the start-trade URL', () => {
+    const { api } = createHarness();
+    const note = 'Opium X 16 @ $23,256 | $372,096';
+    const encodedNote = encodeURIComponent(note);
+
+    assert.equal(
+        api.getTradeDescriptionFromLocation({
+            hash: `#step=start&userID=2087524&description=${encodedNote}`,
+            search: ''
+        }),
+        note
+    );
+    assert.equal(api.getTradeDescriptionFromLocation({ hash: '', search: '?description=Fast%20Trade' }), 'Fast Trade');
+    assert.equal(api.getTradeDescriptionFromLocation({ hash: '#step=start&userID=2087524', search: '' }), '');
+});
+
+test('trade-page initialization fills the description when the form already exists', () => {
+    const note = 'Opium X 16 @ $23,256 | $372,096';
+    const input = new FakeTextControl();
+    const { mutationObservers } = createHarness({}, {}, false, {
+        readyState: 'complete',
+        body: {},
+        location: {
+            pathname: '/trade.php',
+            hash: `#step=start&userID=2087524&description=${encodeURIComponent(note)}`,
+            search: ''
+        },
+        querySelector: (selector) => (selector === '.init-trade .inputs textarea' ? input : null)
+    });
+
+    assert.equal(input.value, note);
+    assert.equal(input.events.map((event) => event.type).join(','), 'input,change,keyup');
+    assert.equal(mutationObservers[0].disconnected, true);
+});
+
+test('trade-page observer fills the description when Torn renders the form later', () => {
+    const note = 'Opium X 16 @ $23,256 | $372,096';
+    let input = null;
+    const { mutationObservers } = createHarness({}, {}, false, {
+        readyState: 'complete',
+        body: {},
+        location: {
+            pathname: '/trade.php',
+            hash: `#step=start&userID=2087524&description=${encodeURIComponent(note)}`,
+            search: ''
+        },
+        querySelector: (selector) => (selector === '.init-trade .inputs textarea' ? input : null)
+    });
+
+    assert.equal(mutationObservers[0].disconnected, false);
+    input = new FakeTextControl();
+    mutationObservers[0].callback();
+
+    assert.equal(input.value, note);
+    assert.equal(mutationObservers[0].disconnected, true);
 });
 
 test('trade description fill sets an empty field and raises the events Torn listens for', () => {

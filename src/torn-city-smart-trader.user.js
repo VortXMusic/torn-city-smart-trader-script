@@ -1629,11 +1629,13 @@
                     const noBasket = makeTextElement('div', 'No full-basket buyer');
                     cards.appendChild(noBasket);
                 }
-                const alternativesTitle = makeTextElement('div', 'Per-item alternatives');
-                cards.appendChild(alternativesTitle);
-                (result.grouped || []).forEach((trade) => {
-                    cards.appendChild(createTradeCard(trade));
-                });
+                if (items.length > 1) {
+                    const alternativesTitle = makeTextElement('div', 'Per-item alternatives');
+                    cards.appendChild(alternativesTitle);
+                    (result.grouped || []).forEach((trade) => {
+                        cards.appendChild(createTradeCard(trade));
+                    });
+                }
                 const staleOffers = items.flatMap((item) => getItemTraders(item.id, config).staleOffers);
                 if (staleOffers.length > 0) {
                     const details = document.createElement('details');
@@ -1750,6 +1752,13 @@
         return Number.isInteger(id) && id > 0 ? id : null;
     }
 
+    function getTradeDescriptionFromLocation(locationValue) {
+        const hash = normalizeString(locationValue?.hash).replace(/^#/, '');
+        const search = normalizeString(locationValue?.search).replace(/^\?/, '');
+        const params = new URLSearchParams(`${hash}&${search}`);
+        return normalizeString(params.get('description'));
+    }
+
     function findTradeDescriptionInput(root) {
         return root.querySelector('.init-trade .inputs textarea') || root.querySelector('.init-trade textarea');
     }
@@ -1793,15 +1802,20 @@
 
     function init() {
         if (window.location?.pathname === '/trade.php') {
-            const observer = new MutationObserver(() => {
+            const fillTradeNoteIfAvailable = () => {
                 const traderId = getTradeStartTarget(window.location);
-                if (!traderId) return;
-                const note = takePendingTradeNote(traderId);
-                if (!note) return;
+                if (!traderId) return false;
                 const input = findTradeDescriptionInput(document);
-                if (input) fillTradeDescription(input, note);
+                if (!input) return false;
+                const note = getTradeDescriptionFromLocation(window.location) || takePendingTradeNote(traderId);
+                if (note) fillTradeDescription(input, note);
+                return true;
+            };
+            const observer = new MutationObserver(() => {
+                if (fillTradeNoteIfAvailable()) observer.disconnect();
             });
             observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+            if (fillTradeNoteIfAvailable()) observer.disconnect();
             return;
         }
         injectStyles();

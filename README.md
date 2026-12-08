@@ -27,7 +27,7 @@ Recommendations are **best among loaded eligible offers**, not a guarantee of th
 
 Item results and TornExchange listings expire locally after five minutes. Weav3r data is also treated as expired when its supplied generation timestamp is at least five minutes old. Expired data and data retained after a failed refresh are excluded from fresh recommendations. Search reuses fresh results, reports failures and empty results separately, and retains successful results when another item fails. Weav3r throttling stops the remaining item queue without automatic retries.
 
-Clicking **Start Trade** opens Torn's start-trade page with the same note in an encoded `description` URL parameter. Use **Copy Note** on a trade card to copy that note to the clipboard and paste it yourself.
+Clicking **Start Trade** opens Torn's start-trade page with the note in an encoded `description` URL parameter. The userscript reads the parameter and fills the Description field when the form becomes available, unless you have already entered text. Use **Copy Note** on a trade card to copy that note to the clipboard and paste it yourself.
 
 ## Install
 

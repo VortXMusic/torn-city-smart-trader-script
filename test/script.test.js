@@ -937,7 +937,11 @@ test('a loaded Weav3r offer produces a trade recommendation without another mark
     assert.equal(card.children[2].textContent, 'Trade Subtotal: ');
     assert.equal(card.children[2].children[0].textContent, '$300');
     const tradeCards = cardsDeck.children.filter((child) => child.className === 'tc-st-trade-card');
-    assert.ok(tradeCards.length > 1);
+    assert.equal(tradeCards.length, 1);
+    assert.equal(
+        cardsDeck.children.some((child) => child.textContent === 'Per-item alternatives'),
+        false
+    );
     tradeCards.forEach((tradeCard) => {
         assert.equal(tradeCard.children[1].children[0].children[1].textContent, ' | $300');
     });
@@ -1276,7 +1280,9 @@ test('analysis renders basket rankings before alternatives and exposes stale evi
     const now = Date.now();
     const quote = { player_id: 1, player_name: 'Buyer', price: 100, rating: { upvotes: 20, downvotes: 0, total: 20 }, source: 'weav3r' };
     api.selectedItems.set(42, { id: 42, name: 'A', sellQty: 1 });
+    api.selectedItems.set(43, { id: 43, name: 'B', sellQty: 1 });
     api.weav3rResults.set(42, { status: 'success', timestamp: now, traders: [quote], totalCount: 1 });
+    api.weav3rResults.set(43, { status: 'success', timestamp: now, traders: [quote], totalCount: 1 });
     let requestCount = 0;
     context.GM_xmlhttpRequest = (options) => {
         requestCount += 1;
@@ -1289,13 +1295,14 @@ test('analysis renders basket rankings before alternatives and exposes stale evi
     assert.ok(alternativesIndex > basketIndex);
     assert.equal(deck.children.filter((child) => child.className === 'tc-st-trade-card').length, 2);
     api.weav3rResults.set(42, { status: 'success', timestamp: now - 300000, traders: [quote], totalCount: 1 });
+    api.weav3rResults.set(43, { status: 'success', timestamp: now - 300000, traders: [quote], totalCount: 1 });
     await api.runBuyerAnalysis();
     assert.ok(deck.children.some((child) => child.tagName === 'DETAILS' && child.children[0].textContent.includes('stale')));
     assert.equal(
         deck.children.some((child) => child.className === 'tc-st-trade-card'),
         false
     );
-    assert.equal(requestCount, 1);
+    assert.equal(requestCount, 2);
 });
 
 test('newly received but old provider data is explained and stale offers are collapsed', async () => {
