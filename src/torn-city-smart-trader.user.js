@@ -31,6 +31,7 @@
     const TORN_STATUS_TIMEOUT_MS = 5000;
     const TORN_STATUS_DEADLINE_MS = 15000;
     const TORN_STATUS_CONCURRENCY = 4;
+    const RUN_CLICK_DEBOUNCE_MS = 400;
     const DEFAULT_CONFIG = {
         apiKey: '',
         teApiKey: '',
@@ -40,7 +41,8 @@
         consolidationBoost: 10,
         activeOnly: true,
         lastActionMinutes: 120,
-        teEnabled: true
+        teEnabled: true,
+        maxOffers: 3
     };
 
     const selectedItems = new Map();
@@ -52,6 +54,7 @@
     let analysisGeneration = 0;
     let analysisRunning = false;
     let tornExchangeLoadPending = false;
+    let lastRunClickTimestamp = 0;
     const weav3rRequestTimes = [];
     let activeWeav3rQueue = null;
 
@@ -193,6 +196,15 @@
             teEnabled: normalizeBoolean(
                 readManagerValue('tc_te_enabled', readLocalSetting('tc_te_enabled', DEFAULT_CONFIG.teEnabled)),
                 DEFAULT_CONFIG.teEnabled
+            ),
+            maxOffers: Math.max(
+                1,
+                Math.floor(
+                    normalizeNumber(
+                        readManagerValue('tc_max_offers', readLocalSetting('tc_max_offers', DEFAULT_CONFIG.maxOffers)),
+                        DEFAULT_CONFIG.maxOffers
+                    )
+                )
             )
         };
     }
@@ -222,7 +234,8 @@
             ['tc_cluster_b', cfg.consolidationBoost, 'tc_smart_trader_tc_cluster_b'],
             ['tc_active_only', cfg.activeOnly, 'tc_smart_trader_tc_active_only'],
             ['tc_last_act_min', cfg.lastActionMinutes, 'tc_smart_trader_tc_last_act_min'],
-            ['tc_te_enabled', cfg.teEnabled, 'tc_smart_trader_tc_te_enabled']
+            ['tc_te_enabled', cfg.teEnabled, 'tc_smart_trader_tc_te_enabled'],
+            ['tc_max_offers', cfg.maxOffers, 'tc_smart_trader_tc_max_offers']
         ];
 
         settings.forEach(([managerKey, value, localKey]) => {
@@ -468,6 +481,12 @@
         return true;
     }
 
+    function isLocallyFreshResult(result) {
+        if (!result || result.status !== 'success') return false;
+        const timestampAge = Date.now() - Number(result.timestamp);
+        return Number.isFinite(timestampAge) && timestampAge >= 0 && timestampAge < MARKETPLACE_TTL_MS;
+    }
+
     function mergeTraderSources(weav3rTraders, teTraders) {
         return [...weav3rTraders, ...teTraders];
     }
@@ -552,23 +571,13 @@
     }
 
     async function loadWeav3rForBasket(items, status, queue) {
-        const missing = items.filter((item) => !isFreshMarketplaceResult(weav3rResults.get(Number(item.id))));
+        const missing = items.filter((item) => !isLocallyFreshResult(weav3rResults.get(Number(item.id))));
         const cachedCount = items.length - missing.length;
         const ids = missing.map((item) => item.id).join(', ');
         const oldestCached = items
             .map((item) => weav3rResults.get(Number(item.id)))
-            .filter(isFreshMarketplaceResult)
-            .reduce(
-                (oldest, entry) =>
-                    Math.min(
-                        oldest,
-                        entry.timestamp,
-                        entry.generatedAt
-                            ? Number(entry.generatedAt) * (Number(entry.generatedAt) < 10000000000 ? 1000 : 1)
-                            : entry.timestamp
-                    ),
-                Infinity
-            );
+            .filter(isLocallyFreshResult)
+            .reduce((oldest, entry) => Math.min(oldest, Number(entry.timestamp) || Infinity), Infinity);
         const cacheAge = cachedCount ? ` (oldest ${Math.floor((Date.now() - oldestCached) / 1000)}s)` : '';
         const summary = `${cachedCount} cached${cacheAge}; ${missing.length} Weav3r request(s)${ids ? ` for item IDs ${ids}` : ''}`;
         if (status) status.textContent = summary;
@@ -712,7 +721,16 @@
         const notes = [];
 
         if (result?.status === 'success') {
-            if (isFreshMarketplaceResult(result)) {
+            const now = Date.now();
+            const timestampAge = now - Number(result.timestamp);
+            const generatedRaw = Number(result.generatedAt) || 0;
+            const generatedAtMs = generatedRaw > 0 ? generatedRaw * (generatedRaw < 10000000000 ? 1000 : 1) : 0;
+            const generatedAge = generatedAtMs > 0 ? now - generatedAtMs : 0;
+            const locallyFresh = Number.isFinite(timestampAge) && timestampAge >= 0 && timestampAge < MARKETPLACE_TTL_MS;
+            const providerFresh = generatedAtMs === 0 || (Number.isFinite(generatedAge) && generatedAge >= 0 && generatedAge < MARKETPLACE_TTL_MS);
+
+            if (locallyFresh && providerFresh) {
+                // Fully fresh - standard path.
                 traders.push(...result.traders.map((trader) => normalizeTrader(trader, 'weav3r')).filter(Boolean));
                 if (Number(result.totalCount) > result.traders.length) {
                     errors.push('Weav3r result was truncated');
@@ -720,11 +738,23 @@
                 if (result.traders.length === 0) {
                     notes.push('Weav3r returned no offers');
                 }
+            } else if (locallyFresh && !providerFresh) {
+                // Provider-served cached data. We just fetched it, so it's the best we can get.
+                // Use it with a warning instead of hiding it.
+                traders.push(...result.traders.map((trader) => normalizeTrader(trader, 'weav3r')).filter(Boolean));
+                if (Number(result.totalCount) > result.traders.length) {
+                    errors.push('Weav3r result was truncated');
+                }
+                const ageMinutes = Math.max(1, Math.floor(generatedAge / 60000));
+                notes.push(`Weav3r served cached data from ${ageMinutes}m ago; prices may have moved`);
+                if (result.traders.length === 0) {
+                    notes.push('Weav3r returned no offers');
+                }
             } else {
+                // Locally stale - needs a refetch.
                 staleOffers.push(...result.traders);
-                const generatedAtMs = result.generatedAt ? Number(result.generatedAt) * 1000 : 0;
-                if (generatedAtMs && Date.now() - generatedAtMs >= MARKETPLACE_TTL_MS) {
-                    const ageMinutes = Math.max(1, Math.floor((Date.now() - generatedAtMs) / 60000));
+                if (generatedAtMs > 0 && generatedAge >= MARKETPLACE_TTL_MS) {
+                    const ageMinutes = Math.max(1, Math.floor(generatedAge / 60000));
                     errors.push(
                         `Weav3r provider generated this result at least five minutes old (provider generated ${ageMinutes}m ago); retry may return the same old data`
                     );
@@ -733,8 +763,20 @@
                 }
             }
         } else if (result?.status === 'error') {
-            if (result.previous?.status === 'success') staleOffers.push(...(result.previous.traders || []));
-            errors.push(result.error || 'Weav3r refresh failed');
+            const previous = result.previous;
+            if (previous?.status === 'success') {
+                const prevTimestampAge = Date.now() - Number(previous.timestamp);
+                const prevLocallyFresh = Number.isFinite(prevTimestampAge) && prevTimestampAge >= 0 && prevTimestampAge < MARKETPLACE_TTL_MS;
+                if (prevLocallyFresh) {
+                    traders.push(...previous.traders.map((trader) => normalizeTrader(trader, 'weav3r')).filter(Boolean));
+                    notes.push(`Weav3r refresh failed; using previous data`);
+                } else {
+                    staleOffers.push(...previous.traders);
+                    errors.push('Weav3r refresh failed and previous data is stale');
+                }
+            } else {
+                errors.push(result.error || 'Weav3r refresh failed');
+            }
         }
 
         const teKey = normalizeString(config.teApiKey);
@@ -752,11 +794,6 @@
                 staleOffers.push(...getTornExchangeTraders(cached.data, id));
                 errors.push(cached.error || 'TornExchange refresh failed');
             }
-        }
-
-        if (result?.status === 'error') {
-            const previousMessage = result.previous?.status === 'success' ? '' : '';
-            void previousMessage;
         }
 
         const unique = mergeTraderSources(
@@ -928,14 +965,16 @@
             const unitPrice = trader.price;
             const diffCashUnit = unitPrice - benchmark;
             const diffCashTotal = diffCashUnit * item.sellQty;
+            const diffPct = benchmark > 0 ? (diffCashUnit / benchmark) * 100 : 0;
+            const isBestFit = diffCashUnit >= 0 || Math.abs(diffPct) < 0.05;
             trade.items.push({
                 item,
                 unitPrice,
                 maxPrice: benchmark,
                 diffCashUnit,
                 diffCashTotal,
-                diffPct: benchmark > 0 ? (diffCashUnit / benchmark) * 100 : 0,
-                isBestFit: diffCashUnit >= 0
+                diffPct,
+                isBestFit
             });
             trade.total += unitPrice * item.sellQty;
         });
@@ -966,7 +1005,22 @@
                 }
                 const sorted = [...candidates].sort((a, b) => b.price - a.price);
                 const best = sorted[0];
-                basketItems.push({ item, trader: best, unitPrice: best.price, totalPrice: best.price * item.sellQty });
+                const benchmark = benchmarkByItem[item.id] || 0;
+                const diffCashUnit = best.price - benchmark;
+                const diffCashTotal = diffCashUnit * item.sellQty;
+                const diffPct = benchmark > 0 ? (diffCashUnit / benchmark) * 100 : 0;
+                const isBestFit = diffCashUnit >= 0 || Math.abs(diffPct) < 0.05;
+                basketItems.push({
+                    item,
+                    trader: best,
+                    unitPrice: best.price,
+                    totalPrice: best.price * item.sellQty,
+                    maxPrice: benchmark,
+                    diffCashUnit,
+                    diffCashTotal,
+                    diffPct,
+                    isBestFit
+                });
                 total += best.price * item.sellQty;
             });
             if (basketItems.length > 0) {
@@ -1033,9 +1087,13 @@
       .tc-st-filter-item b { color:#85b922; }
       .tc-st-filter-item input[type="range"] { width:100%; height:4px; accent-color:#669c04; cursor:pointer; }
       .tc-st-filter-item input[type="checkbox"] { accent-color:#669c04; }
+      .tc-st-warning { background:#4a1c1c !important; border:1px solid #7a2a2a !important; color:#e0a0a0 !important; padding:6px 10px !important; border-radius:3px !important; margin-top:6px !important; font-size:11px !important; line-height:1.4 !important; }
       #tc-st-results-container:not(:empty) { margin-top:10px; }
       .tc-st-results-status { font-size:12px; margin-bottom:8px; color:#79abdd; font-weight:bold; }
       .tc-st-results-status:empty { display:none; }
+      .tc-st-section-title { font-size:12px; font-weight:bold; color:#ddd; margin:10px 0 6px; }
+      .tc-st-section-title:first-child { margin-top:0; }
+      .tc-st-section-note { font-size:10px; color:#888; font-weight:normal; margin-left:6px; }
       .tc-st-trade-card { background:#333; border:1px solid #252525; border-radius:4px; padding:10px 12px; margin-bottom:8px; box-sizing:border-box; max-width:100%; overflow-wrap:anywhere; }
       .tc-st-card-header,.tc-st-card-profile,.tc-st-card-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
       .tc-st-card-header { justify-content:space-between; margin-bottom:8px; }
@@ -1120,6 +1178,15 @@
             )
         );
 
+        const apiKeyWarning = makeTextElement(
+            'div',
+            '⚠️ No Torn API key set. Live travel checks will be skipped, and "Active in Torn only" may filter out all traders.',
+            'tc-st-warning'
+        );
+        apiKeyWarning.id = 'tc-st-api-key-warning';
+        apiKeyWarning.style.display = config.apiKey.trim() ? 'none' : 'block';
+        panel.appendChild(apiKeyWarning);
+
         const settingsBox = makeTextElement('div', undefined, 'tc-st-settings-panel');
         settingsBox.id = 'tc-st-settings-box';
         const settingsHeader = makeTextElement('div', undefined, 'tc-st-settings-header');
@@ -1170,6 +1237,7 @@
             ['tc-st-min-upvotes', 'Min Upvotes', 'range', 0, Math.max(100, config.minUpvotes), config.minUpvotes],
             ['tc-st-cluster-bonus', 'Cluster Bonus', 'range', 0, 100, config.consolidationBoost],
             ['tc-st-last-action', 'Maximum inactivity (minutes)', 'number', 1, 1440, config.lastActionMinutes],
+            ['tc-st-max-offers', 'Max offers shown per section', 'number', 1, 100, config.maxOffers],
             ['tc-st-active-only', 'Active in Torn only', 'checkbox', 0, 0, config.activeOnly],
             ['tc-st-te-enabled', 'Use TornExchange listings', 'checkbox', 0, 0, config.teEnabled]
         ].forEach(([id, labelText, type, min, max, value]) => {
@@ -1237,9 +1305,24 @@
 
         const apiKeyInput = document.getElementById('tc-st-cfg-api-key');
         const teKeyInput = document.getElementById('tc-st-cfg-te-key');
+        const apiKeyWarning = document.getElementById('tc-st-api-key-warning');
+
+        function updateApiKeyWarning() {
+            if (apiKeyWarning) {
+                apiKeyWarning.style.display = apiKeyInput?.value?.trim() ? 'none' : 'block';
+            }
+        }
+
         [apiKeyInput, teKeyInput].forEach((input) => {
-            if (input) input.addEventListener('input', saveCurrentConfig);
+            if (input) {
+                input.addEventListener('input', () => {
+                    saveCurrentConfig();
+                    if (input === apiKeyInput) updateApiKeyWarning();
+                });
+            }
         });
+        updateApiKeyWarning();
+
         function saveCurrentConfig() {
             saveConfig({
                 apiKey: apiKeyInput?.value?.trim() || '',
@@ -1253,6 +1336,7 @@
             ['tc-st-min-upvotes', 'minUpvotes'],
             ['tc-st-cluster-bonus', 'consolidationBoost'],
             ['tc-st-last-action', 'lastActionMinutes'],
+            ['tc-st-max-offers', 'maxOffers'],
             ['tc-st-active-only', 'activeOnly'],
             ['tc-st-te-enabled', 'teEnabled']
         ].forEach(([id, key]) => {
@@ -1269,7 +1353,8 @@
                         return;
                     }
                     input.setCustomValidity('');
-                    saveConfig({ [key]: value });
+                    const normalizedValue = key === 'maxOffers' ? Math.max(1, Math.floor(value)) : value;
+                    saveConfig({ [key]: normalizedValue });
                     if (input.type === 'range') {
                         const output = document.getElementById(`${id}-value`);
                         if (output) output.textContent = `${value}${id === 'tc-st-min-upvotes' ? '' : '%'}`;
@@ -1308,6 +1393,13 @@
         const runButton = document.getElementById('tc-st-btn-run');
         if (runButton)
             runButton.addEventListener('click', () => {
+                // Debounce rapid clicks (e.g. accidental double-click) so that
+                // the second click does not immediately cancel the run that the
+                // first click just started.
+                const now = Date.now();
+                if (now - lastRunClickTimestamp < RUN_CLICK_DEBOUNCE_MS) return;
+                lastRunClickTimestamp = now;
+
                 if (analysisRunning) {
                     if (activeWeav3rQueue) {
                         cancelWeav3rQueue();
@@ -1451,6 +1543,33 @@
         }
     }
 
+    function buildItemBadge(entry) {
+        if (entry.isBestFit) {
+            const span = document.createElement('span');
+            span.style.cssText = 'color:#85b922; font-size:10px; font-weight:bold; margin-left:4px;';
+            span.title = 'Top offer across all sources';
+            span.textContent = '(Best)';
+            return span;
+        }
+        if (
+            entry.isBestFit === false &&
+            entry.diffPct !== undefined &&
+            entry.maxPrice !== undefined &&
+            entry.diffCashUnit !== undefined &&
+            entry.diffCashTotal !== undefined
+        ) {
+            const unitLoss = formatMoney(Math.abs(entry.diffCashUnit));
+            const totalLoss = formatMoney(Math.abs(entry.diffCashTotal));
+            const topOffer = formatMoney(entry.maxPrice);
+            const span = document.createElement('span');
+            span.style.cssText = 'color:#e05252; font-size:10px; font-weight:bold; margin-left:4px;';
+            span.title = `Cluster adjusted: -${unitLoss} each (-${totalLoss} total) vs top offer of ${topOffer}`;
+            span.textContent = `(${entry.diffPct.toFixed(1)}%)`;
+            return span;
+        }
+        return null;
+    }
+
     function createTradeCard(trade) {
         const card = document.createElement('div');
         card.className = 'tc-st-trade-card';
@@ -1492,7 +1611,13 @@
         trade.items.forEach((entry) => {
             const row = makeTextElement('div', undefined, 'tc-st-card-item');
             const { label, total } = formatTradeItem(entry.item.name, entry.item.sellQty, entry.unitPrice);
-            row.appendChild(makeTextElement('span', label));
+            const labelSpan = makeTextElement('span', label);
+            const badge = buildItemBadge(entry);
+            if (badge) {
+                labelSpan.appendChild(document.createTextNode(' '));
+                labelSpan.appendChild(badge);
+            }
+            row.appendChild(labelSpan);
             row.appendChild(makeTextElement('span', ` | ${total}`, 'tc-st-card-price'));
             itemsContainer.appendChild(row);
         });
@@ -1502,6 +1627,16 @@
         subtotal.appendChild(makeTextElement('strong', formatMoney(trade.total)));
         card.appendChild(subtotal);
         return card;
+    }
+
+    function appendSectionTitle(container, title, total, shown) {
+        const titleElement = makeTextElement('div', undefined, 'tc-st-section-title');
+        titleElement.appendChild(document.createTextNode(title));
+        if (total > shown) {
+            const note = makeTextElement('span', `showing top ${shown} of ${total}`, 'tc-st-section-note');
+            titleElement.appendChild(note);
+        }
+        container.appendChild(titleElement);
     }
 
     async function runBuyerAnalysis() {
@@ -1522,13 +1657,19 @@
         if (runButton) runButton.textContent = 'Stop Search';
         const runGeneration = ++analysisGeneration;
         const config = getConfig();
+        const maxOffers = Math.max(1, Math.floor(Number(config.maxOffers) || 3));
         const queue = { cancelled: false, wake: null };
         activeWeav3rQueue = queue;
         try {
             const lookupSummary = await loadWeav3rForBasket(items, status, queue);
             activeWeav3rQueue = null;
             if (runGeneration !== analysisGeneration) return;
-            if (!queue.cancelled && config.teEnabled && normalizeString(config.teApiKey).trim()) {
+            if (queue.cancelled) {
+                if (status) status.textContent = 'Search cancelled; click 🚀 Find Best Buyers to run again.';
+                if (cards) cards.replaceChildren();
+                return;
+            }
+            if (config.teEnabled && normalizeString(config.teApiKey).trim()) {
                 const cached = teListingsCache.get(simpleCacheIdentity(config.teApiKey.trim()));
                 if (!isFreshMarketplaceResult(cached)) {
                     if (status) status.textContent = `${lookupSummary}. Loading TornExchange listings...`;
@@ -1566,8 +1707,8 @@
             );
             if (runGeneration !== analysisGeneration) return;
             if (freshResults.some((entry) => !isFreshMarketplaceResult(entry))) {
-                if (status) status.textContent = 'Loaded data expired during analysis; run Find Best Buyers again.';
-                if (cards) cards.appendChild(makeTextElement('div', 'Loaded data expired'));
+                if (status) status.textContent = 'Displayed prices are now over five minutes old. Click 🚀 Find Best Buyers to refresh.';
+                if (cards) cards.appendChild(makeTextElement('div', 'Displayed prices are now over five minutes old.'));
                 return;
             }
 
@@ -1578,10 +1719,10 @@
                 });
                 if (status)
                     status.textContent = stale
-                        ? allErrors.join(' ') || 'Loaded marketplace data expired; no marketplace request was made.'
+                        ? allErrors.join(' ') || 'Displayed prices are now over five minutes old. Click 🚀 Find Best Buyers to refresh.'
                         : allErrors.length > 0
                           ? allErrors.join(' ')
-                          : 'No fresh marketplace listings are available.';
+                          : 'No marketplace listings are available.';
                 if (status) status.textContent = `${lookupSummary}. ${status.textContent}`;
                 if (cards) {
                     cards.replaceChildren();
@@ -1601,10 +1742,10 @@
                         details.appendChild(summary);
                         details.appendChild(offers);
                         cards.appendChild(details);
-                        cards.appendChild(makeTextElement('div', `${staleCount} stale excluded from recommendations`));
+                        cards.appendChild(makeTextElement('div', `${staleCount} stale offers excluded from recommendations. Click 🚀 Find Best Buyers to refresh.`));
                         cards.appendChild(makeTextElement('div', allErrors.join(' ')));
                     } else {
-                        cards.appendChild(makeTextElement('div', 'No fresh marketplace listings'));
+                        cards.appendChild(makeTextElement('div', 'No marketplace listings'));
                     }
                 }
                 setTimeout(() => {
@@ -1615,27 +1756,34 @@
 
             if (cards) {
                 cards.replaceChildren();
-                const basketsTitle = makeTextElement('div', 'Full-basket buyers');
-                cards.appendChild(basketsTitle);
-                (result.baskets || []).forEach((basket) => {
-                    cards.appendChild(createTradeCard({ trader: basket.trader, items: basket.items, total: basket.total }));
-                });
-                const partialBaskets = (result.partialBaskets || []).filter((basket) => basket.items.length < items.length);
-                if (partialBaskets.length > 0) cards.appendChild(makeTextElement('div', 'Partial-basket buyers'));
-                partialBaskets.forEach((basket) => {
-                    cards.appendChild(createTradeCard({ trader: basket.trader, items: basket.items, total: basket.total }));
-                });
-                if (!result.baskets?.length) {
+
+                const baskets = result.baskets || [];
+                if (baskets.length > 0) {
+                    appendSectionTitle(cards, 'Full-basket buyers', baskets.length, Math.min(baskets.length, maxOffers));
+                    baskets.slice(0, maxOffers).forEach((basket) => {
+                        cards.appendChild(createTradeCard({ trader: basket.trader, items: basket.items, total: basket.total }));
+                    });
+                } else {
                     const noBasket = makeTextElement('div', 'No full-basket buyer');
                     cards.appendChild(noBasket);
                 }
-                if (items.length > 1) {
-                    const alternativesTitle = makeTextElement('div', 'Per-item alternatives');
-                    cards.appendChild(alternativesTitle);
-                    (result.grouped || []).forEach((trade) => {
+
+                const partialBaskets = (result.partialBaskets || []).filter((basket) => basket.items.length < items.length);
+                if (partialBaskets.length > 0) {
+                    appendSectionTitle(cards, 'Partial-basket buyers', partialBaskets.length, Math.min(partialBaskets.length, maxOffers));
+                    partialBaskets.slice(0, maxOffers).forEach((basket) => {
+                        cards.appendChild(createTradeCard({ trader: basket.trader, items: basket.items, total: basket.total }));
+                    });
+                }
+
+                if (items.length > 1 && (result.grouped || []).length > 0) {
+                    const grouped = result.grouped || [];
+                    appendSectionTitle(cards, 'Per-item alternatives', grouped.length, Math.min(grouped.length, maxOffers));
+                    grouped.slice(0, maxOffers).forEach((trade) => {
                         cards.appendChild(createTradeCard(trade));
                     });
                 }
+
                 const staleOffers = items.flatMap((item) => getItemTraders(item.id, config).staleOffers);
                 if (staleOffers.length > 0) {
                     const details = document.createElement('details');
@@ -1646,7 +1794,7 @@
                     cards.appendChild(details);
                 }
                 if (!hasAnyData) {
-                    const noData = makeTextElement('div', 'No fresh marketplace listings');
+                    const noData = makeTextElement('div', 'No marketplace listings');
                     cards.appendChild(noData);
                 }
             }
@@ -1662,16 +1810,18 @@
                 const generatedAtMs = generatedAt > 0 ? generatedAt * (generatedAt < 10000000000 ? 1000 : 1) : entry.timestamp;
                 return Math.min(oldest, entry.timestamp, generatedAtMs);
             }, Infinity);
-            if (oldestFreshTimestamp) {
+            if (Number.isFinite(oldestFreshTimestamp)) {
                 const expiresIn = Math.max(0, MARKETPLACE_TTL_MS - (Date.now() - oldestFreshTimestamp));
                 setTimeout(
                     () => {
                         if (runGeneration !== analysisGeneration) return;
                         if (cards) {
                             cards.replaceChildren();
-                            cards.appendChild(makeTextElement('div', 'Loaded data expired'));
+                            cards.appendChild(makeTextElement('div', 'Displayed prices are now over five minutes old.'));
                         }
-                        if (status) status.textContent = 'Loaded data expired; no marketplace request was made.';
+                        if (status)
+                            status.textContent =
+                                'Displayed prices are now over five minutes old. Click 🚀 Find Best Buyers to refresh.';
                     },
                     expiresIn < 1000 ? 1000 : expiresIn
                 );
