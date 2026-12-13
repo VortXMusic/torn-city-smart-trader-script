@@ -730,7 +730,6 @@
             const providerFresh = generatedAtMs === 0 || (Number.isFinite(generatedAge) && generatedAge >= 0 && generatedAge < MARKETPLACE_TTL_MS);
 
             if (locallyFresh && providerFresh) {
-                // Fully fresh - standard path.
                 traders.push(...result.traders.map((trader) => normalizeTrader(trader, 'weav3r')).filter(Boolean));
                 if (Number(result.totalCount) > result.traders.length) {
                     errors.push('Weav3r result was truncated');
@@ -739,8 +738,6 @@
                     notes.push('Weav3r returned no offers');
                 }
             } else if (locallyFresh && !providerFresh) {
-                // Provider-served cached data. We just fetched it, so it's the best we can get.
-                // Use it with a warning instead of hiding it.
                 traders.push(...result.traders.map((trader) => normalizeTrader(trader, 'weav3r')).filter(Boolean));
                 if (Number(result.totalCount) > result.traders.length) {
                     errors.push('Weav3r result was truncated');
@@ -751,7 +748,6 @@
                     notes.push('Weav3r returned no offers');
                 }
             } else {
-                // Locally stale - needs a refetch.
                 staleOffers.push(...result.traders);
                 if (generatedAtMs > 0 && generatedAge >= MARKETPLACE_TTL_MS) {
                     const ageMinutes = Math.max(1, Math.floor(generatedAge / 60000));
@@ -891,7 +887,8 @@
                 if (!getTraderId(trader)) statusErrors.push('Marketplace trader has no valid Torn player ID');
             });
             normalized.forEach((trader) => {
-                if (trader.reputationKnown === false) statusErrors.push('Marketplace vote counts are incomplete or unavailable');
+                // Removed the "reputationKnown === false" status error here
+                // because it spams the UI. The filterCandidate function handles it silently.
                 if (!getTraderId(trader)) statusErrors.push('Marketplace trader has no valid Torn player ID');
             });
 
@@ -931,10 +928,7 @@
             });
         }
 
-        if (unknownActivityCount === 0 && statusErrors.length === 0) {
-            statusErrors.push('');
-        }
-        statusErrors = statusErrors.filter(Boolean);
+        statusErrors = Array.from(new Set(statusErrors)).filter(Boolean);
 
         const perItemTrades = [];
         let perItemTotal = 0;
@@ -1393,9 +1387,6 @@
         const runButton = document.getElementById('tc-st-btn-run');
         if (runButton)
             runButton.addEventListener('click', () => {
-                // Debounce rapid clicks (e.g. accidental double-click) so that
-                // the second click does not immediately cancel the run that the
-                // first click just started.
                 const now = Date.now();
                 if (now - lastRunClickTimestamp < RUN_CLICK_DEBOUNCE_MS) return;
                 lastRunClickTimestamp = now;
@@ -1777,11 +1768,17 @@
                 }
 
                 if (items.length > 1 && (result.grouped || []).length > 0) {
-                    const grouped = result.grouped || [];
-                    appendSectionTitle(cards, 'Per-item alternatives', grouped.length, Math.min(grouped.length, maxOffers));
-                    grouped.slice(0, maxOffers).forEach((trade) => {
-                        cards.appendChild(createTradeCard(trade));
-                    });
+                    const partialBasketTraderIds = new Set(partialBaskets.map((b) => getTraderId(b.trader)));
+                    const uniqueGrouped = (result.grouped || []).filter(
+                        (trade) => !partialBasketTraderIds.has(getTraderId(trade.trader))
+                    );
+
+                    if (uniqueGrouped.length > 0) {
+                        appendSectionTitle(cards, 'Per-item alternatives', uniqueGrouped.length, Math.min(uniqueGrouped.length, maxOffers));
+                        uniqueGrouped.slice(0, maxOffers).forEach((trade) => {
+                            cards.appendChild(createTradeCard(trade));
+                        });
+                    }
                 }
 
                 const staleOffers = items.flatMap((item) => getItemTraders(item.id, config).staleOffers);
@@ -1802,7 +1799,8 @@
             if (status) {
                 const basketCount = result.baskets?.length || 0;
                 const yieldValue = result.perItemTotal || 0;
-                status.textContent = `${basketCount} full-basket buyer${basketCount === 1 ? '' : 's'} found | $${formatNum(yieldValue)} per-item payout. ${lookupSummary}. ${[...allErrors, ...result.statusErrors].join(' ')}`;
+                const uniqueErrors = Array.from(new Set([...allErrors, ...result.statusErrors])).filter(Boolean);
+                status.textContent = `${basketCount} full-basket buyer${basketCount === 1 ? '' : 's'} found | $${formatNum(yieldValue)} per-item payout. ${lookupSummary}. ${uniqueErrors.join(' ')}`;
             }
 
             const oldestFreshTimestamp = freshResults.reduce((oldest, entry) => {
