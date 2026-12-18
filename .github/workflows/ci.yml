@@ -35,7 +35,7 @@ jobs:
               timeout-minutes: 2
 
             - name: Check userscript syntax
-              run: node --check src/smart-trader.user.js
+              run: node --check src/torn-city-smart-trader.user.js
               timeout-minutes: 1
 
             - name: Test

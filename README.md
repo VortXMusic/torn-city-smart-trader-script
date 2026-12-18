@@ -10,34 +10,41 @@ Torn City Smart Trader adds item selection and buyer-analysis controls to the To
 ## Current features
 
 - Select inventory items and set quantities, including a MAX quantity control.
-- Use Find Best Buyers to load missing marketplace offers and analyze selected items in one action.
+- Load missing or expired Weav3r offers for selected items and configured preferred traders with one **Find Best Buyers** action.
+- Optionally load TornExchange listings in the same action when enabled with an API key, or refresh them separately in Settings.
+- Reuse fresh marketplace results for five minutes and queue Weav3r requests sequentially, with a shared Smart Trader cap of 10 requests per rolling minute and a Stop Search control.
 - Filter candidate traders by offer price, rating, upvotes, and recent activity.
 - Apply a configurable grouping bonus to favor consolidating items with the same trader.
 - Rank fully covered single-buyer baskets first, with quantity-weighted per-item alternatives.
-- Display consolidation as a separate comparison, including its revenue difference from per-item assignments.
+- Display consolidation as a separate comparison for multiple items, including its revenue difference from per-item assignments.
 - Preserve provider observations rather than merging traders by display name or discarding a higher quote from another source.
 - Show data age, possible result truncation, unavailable reputation/activity, stale estimates, and provider failures.
+- Highlight preferred traders in ranked results and compare offers from up to three preferred Weav3r traders.
 - Copy item names and quantities or open Torn's native trade page for a recommended trader.
-- Prefill the trade description on Torn's start-trade page when you click **Start Trade**, for example `Ceibo Flower X 16 @ $30,688 | $491,008`. The description is only typed into the field; you still review and submit the trade yourself.
-- Save non-secret settings using userscript-manager storage, with a Torn PDA-compatible localStorage fallback. API keys use manager storage or remain in memory only.
+- Prefill the trade description on Torn's start-trade page when you click **Start Trade**. Single-item notes show the item subtotal; multi-item notes use a compact per-item format and append the grand total, for example `5x Stingray Plushie x $5,832 | 18x Wolverine Plushie x $5,441 || $127,098`. Multi-item notes stay within the field's 155-character limit; if needed, item details are shortened while preserving the total. The description is only typed into the field; you still review and submit the trade yourself.
+- Save settings using userscript-manager storage, with a Torn PDA-compatible localStorage fallback.
 
-Find Best Buyers requests each selected item missing fresh Weav3r data, then optionally loads TornExchange listings when enabled and a key is present. Requests are sequential, with at most 10 Weav3r requests per rolling minute in this page session. The status shows requested item IDs and progress. Click the same button again to stop; an in-flight request can finish before the search stops. The userscript targets `https://www.torn.com/item.php*` and, for the description prefill only, `https://www.torn.com/trade.php*`. It is in [src/torn-city-smart-trader.user.js](src/torn-city-smart-trader.user.js).
+The **Find Best Buyers** action first loads missing or expired marketplace data, then analyzes it. It makes no requests when the relevant results are fresh in cache. The userscript targets `https://www.torn.com/item.php*` and, for the description prefill only, `https://www.torn.com/trade.php*`. It is in [src/torn-city-smart-trader.user.js](src/torn-city-smart-trader.user.js). Third-party listing sources are Weav3r and TornExchange.
 
-Recommendations are **best among loaded eligible offers**, not a guarantee of the best buyer across Torn. Weav3r exposes a filtered buyer population and caps per-item results; a sponsored row is not necessarily the best offer. TornExchange's bulk endpoint exposes at most three buyers per item. Full-basket ranking honors the same per-item price, reputation and activity filters as other recommendations. If no buyer covers every selected item under those filters, the script says so and shows partial coverage separately.
+Recommendations are **best among loaded eligible offers**, not a guarantee of the best buyer across Torn. Weav3r exposes a filtered buyer population and caps per-item results; a sponsored row is not necessarily the best offer. TornExchange's bulk endpoint exposes at most three buyers per item. Full-basket ranking honors the same per-item price, reputation and activity filters as other recommendations. If no buyer covers every selected item under those filters, the script says so, identifies the trader with the broadest loaded price coverage, and names the selected items missing from that trader's data. Preferred-trader comparison prices can contribute to this coverage summary, but they are not treated as eligible offers.
 
-Item results and TornExchange listings expire locally after five minutes. Weav3r data is also treated as expired when its supplied generation timestamp is at least five minutes old. Expired data and data retained after a failed refresh are excluded from fresh recommendations. Search reuses fresh results, reports failures and empty results separately, and retains successful results when another item fails. Weav3r throttling stops the remaining item queue without automatic retries.
+For one selected item, results show top buyers without repeating the per-item and consolidation comparisons. The initial buyer list defaults to three; **Show more** reveals the remaining loaded results without another request. Preferred comparisons follow the initial buyer list. Matching comparisons for preferred buyers already shown are collapsed but remain available for pricelist refreshes. Different prices, bulk-price notices, and pricelist failures remain visible.
 
-Clicking **Start Trade** opens Torn's start-trade page with the note in an encoded `description` URL parameter. The userscript reads the parameter and fills the Description field when the form becomes available, unless you have already entered text. Use **Copy Note** on a trade card to copy that note to the clipboard and paste it yourself.
+Item results, preferred pricelists, and TornExchange listings expire locally after five minutes. The next search refreshes expired data. If a Weav3r item response is already expired, that user-started search retries the item once with HTTP caching disabled, within the same request cap and Stop Search controls. It does not retry failed requests or HTTP 429 responses. If offers remain outdated or unavailable, a short notice replaces recommendations; expand **Marketplace details** for data ages, warnings and stale estimates. Outdated prices never qualify as recommendations. Individual refresh buttons still make one request per click.
+
+The script retains base prices and optional bulk-pricing fields. Bulk payout semantics have not been confirmed, so calculations and trade notes use **base-price estimates only** and warn when loaded pricelists contain bulk prices. Review prices with the trader before trading.
+
+The **Start Trade** link carries the trade description in its URL fragment so the opened trade page can prefill it. The description may remain in browser history or be visible to anyone you share the link with. Existing text is not replaced. A script-filled note is replaced when opening the next trade in the same page; text you enter manually remains unchanged. If the description field is not found within 30 seconds, nothing is filled. Use **Copy Note** on a trade card to copy the same description to the clipboard and paste it yourself.
 
 ## Install
 
 1. Install Tampermonkey or another compatible userscript manager.
 2. Create a new userscript in its dashboard.
 3. Copy the contents of [src/torn-city-smart-trader.user.js](src/torn-city-smart-trader.user.js) into the editor and save.
-4. Open your Torn inventory page and use the Smart Trader panel.
-5. Add a Torn API key in Settings for API-based live travel checks. Entering it does not initiate a request.
+4. Open your Torn inventory page, select items, configure optional sources and preferred traders, then use **Find Best Buyers**.
+5. Add a Torn API key in Settings for API-based live travel checks. Add a TornExchange key only if you choose to enable that source. Click Find Best Buyers to load missing marketplace data.
 
-The script requires the permissions listed in its metadata: cross-origin requests, userscript storage, and injected styles. Review these permissions and the data disclosures below before entering API keys.
+The script requires the permissions listed in its metadata: cross-origin requests, userscript storage, and injected styles. Review these permissions and the data disclosures below before entering API keys. One Find Best Buyers click can initiate multiple sequential requests to external marketplace providers.
 
 ## Settings
 
@@ -46,45 +53,47 @@ The script requires the permissions listed in its metadata: cross-origin request
 - **Cluster Bonus** affects only the separate consolidation comparison; it does not change the full-basket or highest per-item payout ranking.
 - **Active in Torn** filters by known recent activity and checks current travel status through the Torn API. Unknown status is excluded rather than assumed active.
 - **Max Inactivity Window** sets the activity lookback period.
-- **Use TornExchange listings** enables or disables the optional bulk lookup when a TornExchange key is present.
-  Cross-provider identity requires a valid Torn player ID. Names alone cannot establish that two offers come from the same person. Each source's quote must independently meet the configured filters: TornExchange's net vote score is not treated as an upvote/downvote history, and missing activity or reputation is not borrowed from Weav3r. When required data is unavailable, the offer cannot qualify under that filter.
+- **Buyers to show** controls how many ranked buyers initially appear, from 1 to 10. An empty value defaults to 3; **Show more** reveals all remaining loaded buyers.
+- **Query TornExchange** enables or disables its optional listing source. When enabled with a key, Find Best Buyers loads its bulk listings if the cache is stale; the separate Settings button remains available for manual refresh.
+- **Preferred Weav3r traders** accepts up to three unique Torn player IDs. Find Best Buyers loads their missing or expired pricelists alongside item offers. Comparisons show per-item and quantity-adjusted differences, even when filters would exclude a trader. They do not verify live status or indicate that a trader is eligible, and missing or failed lookups are shown separately. A newer fresh pricelist takes precedence over an older item quote for that preferred comparison. Pricelist prices are labelled "(Weav3r pricelist)"; only fresh prices are included in the trader's trade note. Individual **Load pricelist** buttons remain available for refreshes.
 
-Non-secret defaults are set in `src/torn-city-smart-trader.user.js`; user changes are stored by the userscript manager when available, or in localStorage on Torn as a compatibility fallback. API keys are never written to page-origin localStorage: they use userscript-manager storage, or remain in memory until reload if manager storage is unavailable. Same-origin page scripts may read localStorage settings.
+Cross-provider identity requires a valid Torn player ID. Names alone cannot establish that two offers come from the same person. Each source's quote must independently meet the configured filters: TornExchange's net vote score is not treated as an upvote/downvote history, and missing activity or reputation is not borrowed from Weav3r. When required data is unavailable, the offer cannot qualify under that filter.
+
+To include TornExchange offers without reputation or activity data, set **Min Rating** and **Min Upvotes** to zero and turn off **Active in Torn**. Those offers are then not screened for reputation, recent activity, or live travel status; verify the trader before trading.
+
+Values are initially set in `src/torn-city-smart-trader.user.js`; user changes are stored by the userscript manager when available, or in localStorage on Torn as a compatibility fallback.
 
 ## Data and API disclosure
 
 The current implementation uses these services:
 
-| Service      | Data or credential sent               | Purpose                             | Trigger                                                          |
-| ------------ | ------------------------------------- | ----------------------------------- | ---------------------------------------------------------------- |
-| Torn API     | Trader ID and the user's Torn API key | Check a trader's live travel status | Search with Active in Torn enabled                               |
-| Weav3r       | Selected item IDs                     | Retrieve item offers                | Search for selected items without fresh cached results           |
-| TornExchange | The user's TornExchange API key       | Retrieve bulk listings              | Search with the integration enabled and no fresh cached listings |
+| Service      | Data or credential sent               | Purpose                                        | Trigger                                           |
+| ------------ | ------------------------------------- | ---------------------------------------------- | ------------------------------------------------- |
+| Torn API     | Trader ID and the user's Torn API key | Check a trader's live travel status            | User runs analysis with Active in Torn enabled    |
+| Weav3r       | One inventory item ID per request   | Retrieve trader offers and marketplace ratings | Find Best Buyers for missing/expired items or item refresh |
+| Weav3r       | One preferred trader ID per request | Retrieve that trader's full buy pricelist      | Find Best Buyers for configured traders or pricelist refresh |
+| TornExchange | User-provided API key when enabled  | Retrieve its bulk listing data                 | Find Best Buyers when enabled, or manual refresh |
 
-Non-secret settings are persisted in userscript-manager storage when available, with localStorage on Torn as a fallback. API keys are persisted only in userscript-manager storage; if unavailable, they stay in memory until reload. API keys are sent only to the service that uses each key; Torn's API contract and the current marketplace integrations use request URLs, so avoid sharing URLs or browser diagnostics that might contain credentials. Do not reuse sensitive credentials or share them with other users. Review each provider's current terms before use.
+Non-secret settings are persisted in userscript-manager storage when available, with localStorage on Torn as a fallback. API keys use userscript-manager storage only, or remain in memory until reload when manager storage is unavailable; they are never written to page-origin localStorage. API keys are sent only to the service that uses each key; Torn's API contract and the current marketplace integrations use request URLs, so avoid sharing URLs or browser diagnostics that might contain credentials. Do not reuse sensitive credentials or share them with other users. Review each provider's current terms before use.
 
-Providers also receive normal network metadata, including your IP address. The Torn API key is not sent to Weav3r or TornExchange.
-
-| Disclosure field      | Current behavior                                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Data Storage          | Non-secret settings are stored locally until cleared; API keys use userscript-manager storage or memory until reload; listings are held in page memory |
-| Data Sharing          | Torn API receives trader IDs and its key; Weav3r receives requested item IDs; TornExchange receives its key                                           |
-| Purpose of Use        | Other: check travel status, compare offers, and help the player prepare a trade                                                                        |
-| Key Storage & Sharing | API keys use userscript-manager storage or memory until reload and are sent only to their named service; not shared with other users                   |
-| Key Access Level      | Use a Torn API key with Public access; TornExchange key requirements are set by that provider                                                          |
+| Disclosure field      | Current behavior                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Data Storage          | Non-secret settings are stored locally until cleared; API keys use userscript-manager storage or memory until reload; marketplace listings are held in page memory |
+| Data Sharing          | The named service owners receive request data: Torn API gets trader IDs and its key; Weav3r gets item IDs and preferred trader IDs; TornExchange gets its key |
+| Purpose of Use        | Other: check travel status, compare offers, and help the player prepare a trade                                                      |
+| Key Storage & Sharing | Keys use userscript-manager storage or memory until reload and are sent in request URLs only to their named service; not shared with other users |
+| Key Access Level      | Use a Torn API key with Public access; TornExchange key requirements are set by that provider                                        |
 
 ## Torn compliance status
 
 > [!WARNING]
-> This request flow avoids fetching Torn HTML, but does not establish Torn approval or guarantee that third-party marketplace data exchange is permitted. Check the current Torn rules and obtain any required manual review before distributing, publishing, or using the script.
+> Find Best Buyers can initiate sequential requests to Weav3r for selected items and configured preferred traders, plus one TornExchange bulk request when enabled with a key. This flow avoids fetching Torn HTML, but does not establish Torn approval or guarantee that third-party marketplace data exchange is permitted. Check current Torn rules and obtain any required manual review before distributing, publishing, or using the script.
 
-No background marketplace refresh or receipt generation is enabled. Review the [Weav3r terms](https://weav3r.dev/terms-of-service) before using its integration.
+The marketplace queue starts only after the user clicks Find Best Buyers. It requests only selected item IDs and the up to three preferred trader IDs configured by the user, reuses fresh cached results, and stops all remaining marketplace requests after HTTP 429 or cancellation. Distinct inventory instances are selected separately and combined by item type for lookups and trade estimates.
 
-Entering a Torn API key indicates consent to the documented third-party integrations and data exchanges. The key-entry action does not itself send a request. This consent does not establish Torn approval.
+The 10-per-minute Weav3r cap is shared by tabs using the same browser profile and Torn site storage, including manual refreshes. It uses Web Locks and local site storage; if either is unavailable, Weav3r requests are disabled with an error. Separate browser profiles or isolated storage do not share the cap, and clearing site data resets its history. It does not fetch Torn profile HTML, automate gameplay, or make background marketplace requests. Review the [Weav3r terms](https://weav3r.dev/terms-of-service) and [TornExchange terms](https://tornexchange.com/tos) before using these integrations.
 
-The script does not fetch or parse Torn profile HTML. Live status uses the Torn API and unknown status fails closed. Review the [repository agent instructions](AGENTS.md) and applicable skill files before changing or releasing the script.
-
-Weav3r's documented anonymous limit for default-size item listings is 15 requests per minute, shared with other requests from the same IP. The script's lower page-session limit does not account for other clients. See the [Weav3r API documentation](https://weav3r.dev/api-docs.html) for current provider information.
+Live status uses the Torn API and unknown status fails closed. Review the [repository agent instructions](AGENTS.md) and applicable skill files before changing or releasing the script.
 
 ## Development and verification
 
@@ -98,13 +107,13 @@ node --test test\script.test.js
 ESLint and Prettier are development-only dependencies; the shipped userscript does not use them. Install them once, then lint and check formatting:
 
 ```powershell
-npm ci
+npm install
 npm run lint
 npm run format:check
 ```
 
-Run `npm run format` to apply Prettier formatting. `npm test` runs the review-scoped Node test suite. `npm run test:follow-up` runs preserved deferred cases and is not a release gate until its own follow-up work is completed.
+Run `npm run format` to apply Prettier formatting. `npm test` runs the same Node test suite.
 
 The `ci` GitHub Actions workflow in `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests. It runs these checks in order: lint, format check, syntax check, and tests.
 
-Then test manually on the Torn inventory page with a userscript manager. Verify inventory selection and quantity controls, settings persistence in Tampermonkey and Torn PDA, buyer search and cancellation, and layout at 360px width. Inspect browser console diagnostics without exposing API keys. Do not commit real API keys to the repository.
+Then test manually on the Torn inventory page with a userscript manager. Verify inventory selection and quantity controls, settings persistence in Tampermonkey and Torn PDA, one-click sequential lookup and cache reuse, preferred pricelist loading, optional TornExchange loading, queue cancellation and rate limiting, full-basket-first ranking, per-item alternatives, consolidation differences, stale estimates, request failures versus valid no-match results, and layout at 360px width. Inspect browser console diagnostics without exposing API keys. Do not commit real API keys to the repository.
