@@ -2015,6 +2015,11 @@
                 event.stopPropagation();
                 await loadWeav3rForItem(itemId, itemName, lookupButton, lookupStatus);
             });
+
+            lookupButton.addEventListener('click', async (event) => {
+                event.stopPropagation();
+                await loadWeav3rForItem(itemId, itemName, lookupButton, lookupStatus);
+            });
         });
     }
 

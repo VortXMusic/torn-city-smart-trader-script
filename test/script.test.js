@@ -316,8 +316,9 @@ test('inventory controls follow the native item content without separating its t
             if (selector === ':scope > .cont-wrap') return content;
             return null;
         }
-    };
-    context.document.querySelectorAll = () => [row];
+    );
+    api.selectedItems.set(42, { id: 42, name: 'Test item', sellQty: 1 });
+    context.GM_xmlhttpRequest = () => ({ abort() {} });
 
     api.injectRowControls();
     api.injectRowControls();
